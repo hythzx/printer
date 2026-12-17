@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -171,7 +170,7 @@ class _HomeState extends State<Home> {
     final options={...choices};
     if(!options.containsKey(value)) options[value]='当前：$value';
     return Padding(padding:const EdgeInsets.symmetric(vertical:4),child:DropdownButtonFormField<String>(
-      value:value, isExpanded:true, decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),
+      key: ValueKey('$label:$value'), initialValue:value, isExpanded:true, decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),
       items:options.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))).toList(),
       onChanged:busy?null:(v){if(v!=null) onChange(v);}));
   }
