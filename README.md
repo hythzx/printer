@@ -11,7 +11,7 @@
 
 ## 开发
 
-Flutter 3.38.5、JDK 17、Android SDK、Python 3、Bash、rsvg-convert。
+Flutter 3.44.7、JDK 17、Android SDK、Python 3（fonttools）、Bash、rsvg-convert。
 
 ```sh
 bash tool/setup.sh
@@ -21,3 +21,7 @@ flutter run
 ```
 
 PR 构建测试包；main 构建正式签名包。详见[签名与发布](docs/android-release.md)及[验收清单](docs/acceptance.md)。
+
+## 本地文档排版
+
+文字速印支持纯文字和 GFM Markdown，在设备上嵌入 Noto Serif SC / Noto Sans SC 字体生成 PDF；无需连接服务器即可预览和导出。排版模板保存在本机，打印方案仍由 CUPS Web 管理。图片通过本地附件插入，不自动访问外部 URL。构建时从固定上游版本生成静态字体并附带 OFL 许可。
