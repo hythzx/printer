@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:convert';
+import 'local_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -53,7 +55,51 @@ class _HomeState extends State<Home> {
   int tab = 0;
   bool advanced = false;
   bool textMode = false;
-  final quickText = TextEditingController();
+  final quickText = TextEditingController(), docTitle=TextEditingController();
+  final layout=LayoutOptions();
+  final localImages=<String,Uint8List>{};
+  Map<String,Map<String,dynamic>> customLayouts={};
+  String layoutName='普通文档';
+  bool layoutExpanded=true;
+  void layoutChanged(VoidCallback edit,{bool custom=true}){
+    if(busy||uncertain)return;
+    setState((){edit();if(custom)layoutName='自定义';pdf=null;message='';});
+  }
+  Future<void> saveLayout() async {
+    final n=await showDialog<String>(context:context,builder:(ctx){
+      var value='';
+      return AlertDialog(title:const Text('保存排版模板'),content:TextField(autofocus:true,onChanged:(v)=>value=v,decoration:const InputDecoration(labelText:'模板名称')),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,value.trim()),child:const Text('保存'))]);
+    });
+    if(!mounted||n==null||n.isEmpty)return;
+    if(layoutPresets.containsKey(n)||n=='自定义'){setState(()=>message='请使用其他模板名称');return;}
+    await run(()async{
+      final updated={...customLayouts,n:layout.toJson()};
+      await store.write(key:'layoutTemplates',value:jsonEncode(updated));
+      if(mounted)setState((){customLayouts=updated;layoutName=n;});
+    });
+  }
+  Future<void> addMarkdownImage() async {
+    if(busy||uncertain)return;
+    await run(()async{
+      final result=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['jpg','jpeg','png'],withData:true);
+      if(result==null||!mounted)return;
+      final file=result.files.single;
+      if(file.size>8*1024*1024)throw const FormatException('单张图片不能超过 8 MB');
+      final bytes=file.bytes??await File(file.path!).readAsBytes();
+      if(localImages.values.fold<int>(0,(sum,v)=>sum+v.length)+bytes.length>24*1024*1024)throw const FormatException('图片总大小不能超过 24 MB');
+      final key='image-${DateTime.now().microsecondsSinceEpoch}.${file.extension??'png'}';
+      setState((){localImages[key]=bytes;quickText.text='${quickText.text}\n\n![图片]($key)\n';pdf=null;});
+    });
+  }
+  Future<void> exportPdf() async {
+    if(pdf==null||busy)return;
+    final bytes=pdf!;
+    await run(()async{
+      final saved=await FilePicker.platform.saveFile(dialogTitle:'导出 PDF',fileName:'轻印-${DateTime.now().millisecondsSinceEpoch}.pdf',type:FileType.custom,allowedExtensions:['pdf'],bytes:bytes);
+      if(saved!=null&&mounted)setState(()=>message='PDF 已导出');
+    });
+  }
   bool get hasSource => textMode ? quickText.text.trim().isNotEmpty : path != null;
   void switchMode(bool value) {
     if (busy || uncertain || textMode == value) return;
@@ -78,6 +124,13 @@ class _HomeState extends State<Home> {
     init();
   }
   Future<void> init() async {
+    try {
+      final raw=await store.read(key:'layoutTemplates');
+      if(raw!=null){
+        final map=jsonDecode(raw) as Map;
+        if(mounted)setState(()=>customLayouts=map.map((k,v)=>MapEntry(k.toString(),Map<String,dynamic>.from(v as Map))));
+      }
+    }catch(_){}
     address.text = await store.read(key:'url') ?? '';
     token.text = await store.read(key:'key') ?? '';
     if (address.text.isNotEmpty && token.text.isNotEmpty) await connect();
@@ -154,13 +207,12 @@ class _HomeState extends State<Home> {
   Future<void> prepare() async {
     if (textMode) {
       if (!hasSource) return;
-      if (api == null) { setState(() => tab=2); return; }
       if (quickText.text.length > 100000) throw const FormatException('文字不能超过 100000 个字符');
-      final paperChoice=settings.driver['pageSize'];
-      final paper=paperChoice is Map && paperChoice['widthMM']!=null && paperChoice['heightMM']!=null
-        ? 'custom:${paperChoice['widthMM']}x${paperChoice['heightMM']}' : settings.paper;
-      final bytes=await api!.convertText(quickText.text, {'paper_size':paper,'orientation':settings.orientation,'print_scaling':settings.scaling});
-      if(mounted) setState(()=>pdf=bytes);
+      layout.title=docTitle.text;
+      final raw=settings.driver['pageSize'];
+      final page=layoutPage(settings.paper,settings.orientation,raw is Map?raw:null);
+      final bytes=await buildLocalPdf(quickText.text,layout,page,localImages);
+      if(mounted)setState(()=>pdf=bytes);
       return;
     }
     if (path == null) return;
@@ -182,14 +234,14 @@ class _HomeState extends State<Home> {
   }
   Future<void> change(VoidCallback update) => run(() async {
     setState(() {update(); adjusted=true; pdf=null;});
-    await prepare();
+    if(!textMode) await prepare();
   });
   Future<void> submit() => run(() async {
     if (api == null || pdf == null || settings.printer.isEmpty) return;
     if (settings.range.isNotEmpty && !RegExp(r'^\d+(-\d+)?(,\d+(-\d+)?)*$').hasMatch(settings.range)) {
       throw const FormatException('页码格式示例：1-3,5');
     }
-    final result = await api!.printPdf(pdf!, '${name!.replaceFirst(RegExp(r'\.[^.]+$'),'')}.pdf', settings.form());
+    final result = await api!.printPdf(pdf!, '${name!.replaceFirst(RegExp(r'\.[^.]+$'),'')}.pdf', {...settings.form(),if(textMode) 'print_scaling':'none',if(textMode) 'orientation':'auto'});
     if(mounted) setState(() {message='已提交打印任务 ${result['jobId'] ?? ''}，不代表已出纸'; uncertain=true;});
   },printing:true);
   Future<void> history() => run(() async {
@@ -321,22 +373,55 @@ class _HomeState extends State<Home> {
       ButtonSegment(value:false,label:Text('文件打印'),icon:Icon(Icons.description_outlined)),
       ButtonSegment(value:true,label:Text('文字速印'),icon:Icon(Icons.edit_note)),
     ],selected:{textMode},onSelectionChanged:busy||uncertain?null:(v)=>switchMode(v.first)));
+  Widget layoutPanel()=>panel([
+    select('排版模板',layoutName,{'自定义':'自定义',for(final k in layoutPresets.keys)k:k,for(final k in customLayouts.keys)k:k},(v){
+      if(v=='自定义'){layoutChanged(()=>layoutName=v,custom:false);return;}
+      layoutChanged((){layout.apply(layoutPresets[v]??customLayouts[v]!);layoutName=v;},custom:false);
+    }),
+    Row(children:[
+      Expanded(child:TextButton.icon(onPressed:busy||uncertain?null:saveLayout,icon:const Icon(Icons.bookmark_add_outlined),label:const Text('保存模板'))),
+      Expanded(child:TextButton(onPressed:busy||uncertain?null:()=>layoutChanged((){layout.apply(layoutPresets['普通文档']!);layoutName='普通文档';},custom:false),child:const Text('恢复默认'))),
+    ]),
+    ListTile(contentPadding:EdgeInsets.zero,title:const Text('排版参数'),trailing:Icon(layoutExpanded?Icons.expand_less:Icons.expand_more),onTap:()=>setState(()=>layoutExpanded=!layoutExpanded)),
+    if(layoutExpanded)...[
+      select('字体',layout.font,{'serif':'思源宋体','sans':'思源黑体'},(v)=>layoutChanged(()=>layout.font=v)),
+      select('正文字号',layout.size.toString(),{for(final v in [9.0,10.5,12.0,14.0,16.0,18.0,22.0])v.toString():'$v pt'},(v)=>layoutChanged(()=>layout.size=double.parse(v))),
+      select('行距',layout.line.toString(),{for(final v in [1.0,1.25,1.5,1.75,2.0])v.toString():'$v 倍'},(v)=>layoutChanged(()=>layout.line=double.parse(v))),
+      select('页边距',layout.margin.toString(),{for(final v in [10.0,15.0,20.0,25.0,30.0])v.toString():'$v mm'},(v)=>layoutChanged(()=>layout.margin=double.parse(v))),
+      select('段后间距',layout.spacing.toString(),{for(final v in [0.0,6.0,12.0,18.0])v.toString():'$v pt'},(v)=>layoutChanged(()=>layout.spacing=double.parse(v))),
+      select('对齐方式',layout.align,{'left':'左对齐','center':'居中','justify':'两端对齐'},(v)=>layoutChanged(()=>layout.align=v)),
+      if(!layout.markdown)SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('首行缩进'),value:layout.indent,onChanged:busy||uncertain?null:(v)=>layoutChanged(()=>layout.indent=v)),
+      SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('页码'),value:layout.pageNumbers,onChanged:busy||uncertain?null:(v)=>layoutChanged(()=>layout.pageNumbers=v)),
+      if(api==null)...[
+        select('纸张尺寸',settings.paper,{'A4':'A4','A5':'A5','A3':'A3','Letter':'Letter'},(v)=>layoutChanged((){settings.paper=v;settings.driver={};},custom:false)),
+        select('页面方向',settings.orientation,{'auto':'自动','portrait':'纵向','landscape':'横向'},(v)=>layoutChanged(()=>settings.orientation=v,custom:false)),
+      ],
+    ],
+    const Text('排版模板与打印方案独立保存；排版修改后需重新生成 PDF。',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
+  ],title:'排版设置');
   Widget textPanel(double height) => panel([
+    SegmentedButton<bool>(segments:const [ButtonSegment(value:false,label:Text('纯文字')),ButtonSegment(value:true,label:Text('Markdown'))],
+      selected:{layout.markdown},onSelectionChanged:busy||uncertain?null:(v)=>layoutChanged(()=>layout.markdown=v.first,custom:false)),
+    const SizedBox(height:12),
+    TextField(controller:docTitle,enabled:!busy&&!uncertain,maxLength:150,decoration:const InputDecoration(labelText:'文档标题（可选）'),onChanged:textChanged),
+    if(layout.markdown)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('支持标题、加粗、引用、列表、表格和本地图片；外部图片不会自动下载。',style:TextStyle(fontSize:12,color:Color(0xff64736d)))),
+
     TextField(controller:quickText,enabled:!busy&&!uncertain,minLines:6,maxLines:12,maxLength:100000,
       keyboardType:TextInputType.multiline,textInputAction:TextInputAction.newline,
       decoration:const InputDecoration(hintText:'输入或粘贴需要打印的文字…',alignLabelWithHint:true),
       onChanged:textChanged),
-    Row(children:[
+    Wrap(spacing:4,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
       TextButton.icon(onPressed:busy||uncertain?null:pasteText,icon:const Icon(Icons.content_paste),label:const Text('粘贴')),
       TextButton(onPressed:busy||uncertain||quickText.text.isEmpty?null:(){quickText.clear();textChanged('');},child:const Text('清空')),
-      const Spacer(),
-      FilledButton(onPressed:busy||uncertain||!hasSource?null:()=>run(prepare),child:Text(api==null?'配置连接':'生成预览')),
+      if(layout.markdown) TextButton.icon(onPressed:busy||uncertain?null:addMarkdownImage,icon:const Icon(Icons.image_outlined),label:const Text('添加图片')),
+      FilledButton(onPressed:busy||uncertain||!hasSource?null:()=>run(prepare),child:const Text('生成预览')),
     ]),
     if(pdf!=null) ...[
       const SizedBox(height:12),
       SizedBox(height:height,child:ClipRRect(borderRadius:BorderRadius.circular(12),child:PdfViewer.data(pdf!,sourceName:'quick-text-${identityHashCode(pdf)}',key:ValueKey(pdf)))),
       const SizedBox(height:8),
-      const Text('文字由 CUPS Web 排版，打印使用当前预览 PDF。',style:TextStyle(fontSize:12,color:Color(0xff64736d))),
+      const Text('PDF 在本地生成，确认打印时才上传。',style:TextStyle(fontSize:12,color:Color(0xff64736d))),
+      OutlinedButton.icon(onPressed:busy?null:exportPdf,icon:const Icon(Icons.download_outlined),label:const Text('导出 PDF')),
     ]
   ],title:'文字速印');
   Widget sourcePanel(double height) => textMode?textPanel(height):previewPanel(height);
@@ -357,6 +442,7 @@ class _HomeState extends State<Home> {
     FilledButton.tonalIcon(onPressed:busy?null:pick,icon:const Icon(Icons.upload_file_outlined),label:Text(name==null?'选择文件':'更换文件'))
   ],title:name==null?null:'文档预览');
   Widget controls() => Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    if(textMode)layoutPanel(),
     devicePanel(),if(api!=null) ...[presetPanel(),printSettings()],
     if(uncertain) OutlinedButton(onPressed:busy?null:()=>setState(()=>uncertain=false),child:const Text('已核对，允许再次打印')),
   ]);
@@ -395,10 +481,10 @@ class _HomeState extends State<Home> {
       const SizedBox(height:16),FilledButton(onPressed:busy?null:connect,child:const Text('验证并保存连接'))
     ],title:'服务连接'),
     panel([ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.lock_outline),title:const Text('清除本机连接'),subtitle:const Text('删除设备中保存的访问凭证'),onTap:busy?null:()async{
-      await store.deleteAll();if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;info={};capabilities={};settings.printer='';selectedPreset=null;});
+      await store.delete(key:'url');await store.delete(key:'key');if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;info={};capabilities={};settings.printer='';selectedPreset=null;});
     })],title:'安全'),
     panel([Row(children:[SvgPicture.asset('assets/logo.svg',width:48,height:48),const SizedBox(width:12),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.3.0 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
+      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.4.0 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
     ]))])],title:'关于')
   ]);
   @override
@@ -429,5 +515,5 @@ class _HomeState extends State<Home> {
     );
   }
   @override
-  void dispose(){channel.setMethodCallHandler(null);address.dispose();token.dispose();quickText.dispose();super.dispose();}
+  void dispose(){channel.setMethodCallHandler(null);address.dispose();token.dispose();quickText.dispose();docTitle.dispose();super.dispose();}
 }

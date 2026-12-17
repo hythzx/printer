@@ -12,3 +12,5 @@ android/
 *.keystore.base64
 *.apk
 *.idsig
+
+assets/fonts/

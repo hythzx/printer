@@ -17,9 +17,9 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.38.5'
+          flutter-version: '3.44.7'
           cache: true
-      - run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
+      - run: sudo apt-get update && sudo apt-get install -y librsvg2-bin python3-fonttools
       - run: bash tool/setup.sh
       - run: flutter analyze --no-fatal-infos
       - run: flutter test

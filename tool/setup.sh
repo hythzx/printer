@@ -7,4 +7,5 @@ python3 tool/configure.py
 if [[ -f test/widget_test.dart ]] && grep -q 'MyApp()' test/widget_test.dart; then
   rm test/widget_test.dart
 fi
+python3 tool/fonts.py
 flutter pub get
