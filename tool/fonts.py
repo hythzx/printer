@@ -9,7 +9,7 @@ out = Path("assets/fonts")
 out.mkdir(parents=True, exist_ok=True)
 sources = {
     "serif": ("985fa52c81c1d6692ccdd82bc3656e8fb932fd89", "NotoSerifSC", "Serif"),
-    "sans": ("523d033d6cb47f4a80c58a35753646f5c3608a78", "NotoSansSC", "Sans"),
+    "sans": ("523d033d6cb47f4a80c58a35753646f5c3608a78", "NotoSansSC", ""),
 }
 for kind, (rev, name, folder) in sources.items():
     base = f"https://raw.githubusercontent.com/notofonts/noto-cjk/{rev}"
@@ -21,4 +21,4 @@ for kind, (rev, name, folder) in sources.items():
             instantiateVariableFont(font, {"wght": weight}, inplace=True, updateFontNames=True)
             font.save(out / f"{kind}-{label}.ttf")
             font.close()
-        urllib.request.urlretrieve(f"{base}/{folder}/LICENSE", out / f"{kind}-OFL.txt")
+        urllib.request.urlretrieve(f"{base}/{folder}/LICENSE" if folder else f"{base}/LICENSE", out / f"{kind}-OFL.txt")
