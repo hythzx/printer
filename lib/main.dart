@@ -44,6 +44,7 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   final store = const FlutterSecureStorage();
   final channel = const MethodChannel('printer/files');
+  final systemPrint = const MethodChannel('printer/system');
   final address = TextEditingController(), token = TextEditingController();
   CupsApi? api;
   List<Json> printers = [], presets = [], records = [];
@@ -131,8 +132,17 @@ class _HomeState extends State<Home> {
         if(mounted)setState(()=>customLayouts=map.map((k,v)=>MapEntry(k.toString(),Map<String,dynamic>.from(v as Map))));
       }
     }catch(_){}
-    address.text = await store.read(key:'url') ?? '';
-    token.text = await store.read(key:'key') ?? '';
+    try {
+      final native=await systemPrint.invokeMapMethod<String,String>('getConnection');
+      address.text=native?['url']??await store.read(key:'url')??'';
+      token.text=native?['key']??await store.read(key:'key')??'';
+      if(native==null && address.text.isNotEmpty && token.text.isNotEmpty){
+        await systemPrint.invokeMethod('saveConnection',{'url':address.text,'key':token.text});
+      }
+      if(address.text.isNotEmpty&&token.text.isNotEmpty){await store.delete(key:'url');await store.delete(key:'key');}
+    }catch(e){
+      if(mounted)setState(()=>message='系统打印凭据迁移失败，请重新验证连接');
+    }
     if (address.text.isNotEmpty && token.text.isNotEmpty) await connect();
     await receive();
   }
@@ -161,8 +171,8 @@ class _HomeState extends State<Home> {
     await candidate.get('/api/me');
     final p = CupsApi.items(await candidate.get('/api/printers'), 'printers');
     final saved = CupsApi.items(await candidate.get('/api/print-presets'), 'presets');
-    await store.write(key:'url', value: address.text.trim());
-    await store.write(key:'key', value: token.text.trim());
+    await systemPrint.invokeMethod('saveConnection',{'url':address.text.trim(),'key':token.text.trim()});
+    await store.delete(key:'url');await store.delete(key:'key');
     if (!mounted) return;
     setState(() {
       api = candidate; printers = p; presets = saved;
@@ -480,11 +490,12 @@ class _HomeState extends State<Home> {
       TextField(controller:token,enabled:!busy,obscureText:true,decoration:const InputDecoration(labelText:'API Key')),
       const SizedBox(height:16),FilledButton(onPressed:busy?null:connect,child:const Text('验证并保存连接'))
     ],title:'服务连接'),
+    panel([const Text('启用轻印打印服务后，可在支持 Android 系统打印的应用中直接选择 CUPS Web 打印机。系统显示完成表示服务端已接收，不保证实际出纸。'),const SizedBox(height:12),FilledButton.tonalIcon(onPressed:busy?null:()=>run(()async{await systemPrint.invokeMethod('openSettings');}),icon:const Icon(Icons.print_outlined),label:const Text('打开系统打印设置'))],title:'系统打印服务'),
     panel([ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.lock_outline),title:const Text('清除本机连接'),subtitle:const Text('删除设备中保存的访问凭证'),onTap:busy?null:()async{
-      await store.delete(key:'url');await store.delete(key:'key');if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;info={};capabilities={};settings.printer='';selectedPreset=null;});
+      await systemPrint.invokeMethod('clearConnection');await store.delete(key:'url');await store.delete(key:'key');if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;info={};capabilities={};settings.printer='';selectedPreset=null;});
     })],title:'安全'),
     panel([Row(children:[SvgPicture.asset('assets/logo.svg',width:48,height:48),const SizedBox(width:12),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.4.0 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
+      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.5.0 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
     ]))])],title:'关于')
   ]);
   @override
