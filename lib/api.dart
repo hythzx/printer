@@ -29,8 +29,13 @@ class CupsApi {
     return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
   Future<Uint8List> convert(String path, String name, Json fields) async {
+    return _convert(await MultipartFile.fromFile(path, filename: name), fields);
+  }
+  Future<Uint8List> convertText(String text, Json fields) =>
+      _convert(MultipartFile.fromBytes(utf8.encode(text), filename: 'quick-print.txt', contentType: DioMediaType.parse('text/plain; charset=utf-8')), fields);
+  Future<Uint8List> _convert(MultipartFile file, Json fields) async {
     final r = await dio.post<List<int>>('/api/convert',
-      data: FormData.fromMap({...fields, 'file': await MultipartFile.fromFile(path, filename: name)}),
+      data: FormData.fromMap({...fields, 'file': file}),
       options: Options(responseType: ResponseType.bytes));
     final bytes = Uint8List.fromList(r.data!);
     if (bytes.length < 5 || ascii.decode(bytes.take(5).toList(), allowInvalid: true) != '%PDF-') {
