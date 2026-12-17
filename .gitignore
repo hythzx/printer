@@ -7,3 +7,8 @@ android/
 *.jks
 *.keystore
 .env
+
+*.jks.base64
+*.keystore.base64
+*.apk
+*.idsig

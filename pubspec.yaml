@@ -1,7 +1,7 @@
 name: printer
 description: Self-hosted CUPS Web printing client
 publish_to: none
-version: 0.1.0+1
+version: 0.2.0+2
 environment:
   sdk: '>=3.8.0 <4.0.0'
 dependencies:
@@ -10,6 +10,7 @@ dependencies:
   dio: ^5.8.0
   flutter_secure_storage: ^9.2.4
   file_picker: ^10.1.0
+  flutter_svg: ^2.0.17
   pdfrx: ^1.1.0
 dev_dependencies:
   flutter_lints: ^6.0.0
@@ -17,3 +18,5 @@ dev_dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
+  assets:
+    - assets/logo.svg

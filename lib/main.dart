@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'api.dart';
 import 'settings.dart';
 
@@ -12,8 +13,24 @@ class PrinterApp extends StatelessWidget {
   const PrinterApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Printer', debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: const Color(0xff187c65), useMaterial3: true),
+    title: '轻印', debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff426d60),
+        surface: const Color(0xffffffff), primary: const Color(0xff365f53)),
+      scaffoldBackgroundColor: const Color(0xfff4f6f5),
+      appBarTheme: const AppBarTheme(backgroundColor: Color(0xfff4f6f5),
+        surfaceTintColor: Colors.transparent, elevation: 0, centerTitle: false),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: Colors.white, indicatorColor: Color(0xffdfebe5), height: 72),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: const Color(0xfff5f7f6),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+        minimumSize: const Size(0,50), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)))),
+      chipTheme: ChipThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+    ),
     home: const Home(),
   );
 }
@@ -34,6 +51,7 @@ class _HomeState extends State<Home> {
   Uint8List? pdf;
   bool busy = false, uncertain = false, adjusted = false;
   int tab = 0;
+  bool advanced = false;
   String message = '';
   @override
   void initState() {
@@ -170,7 +188,7 @@ class _HomeState extends State<Home> {
     final options={...choices};
     if(!options.containsKey(value)) options[value]='当前：$value';
     return Padding(padding:const EdgeInsets.symmetric(vertical:4),child:DropdownButtonFormField<String>(
-      key: ValueKey('$label:$value'), initialValue:value, isExpanded:true, decoration:InputDecoration(labelText:label,border:const OutlineInputBorder()),
+      key: ValueKey('$label:$value'), initialValue:value, isExpanded:true, decoration:InputDecoration(labelText:label),
       items:options.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis))).toList(),
       onChanged:busy?null:(v){if(v!=null) onChange(v);}));
   }
@@ -184,61 +202,180 @@ class _HomeState extends State<Home> {
       if(v.isEmpty){settings.driver.remove(group);}else{settings.driver[group]=list.firstWhere((e)=>id(e)==v);}
     }));
   }
-  Widget printSettings() => Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    select('打印机',settings.printer,{'':'请选择打印机',for(final p in printers) p['uri'].toString():p['info']?.toString().isNotEmpty==true?p['info'].toString():p['name'].toString()},(v)=>run(() async {
-      setState(() {settings.printer=v;settings.driver={};adjusted=true;pdf=null;});
-      await loadCapabilities(); await prepare();
-    })),
-    if(info.isNotEmpty) Text('设备状态：${info['state'] ?? '未知'}'),
-    const SizedBox(height:12),Text('打印方案${adjusted?' · 已调整':''}',style:Theme.of(context).textTheme.titleMedium),
-    Wrap(spacing:8,children:[for(final p in presets) ChoiceChip(label:Text(p['name'].toString()),selected:selectedPreset==p['name'],onSelected:busy?null:(_)=>run(() async{
-      setState(() {applyPreset(p);pdf=null;}); await loadCapabilities();await prepare();
-    }))]),
+  Widget panel(List<Widget> children, {String? title, Widget? trailing}) => Container(
+    padding: const EdgeInsets.all(16), margin: const EdgeInsets.only(bottom: 12),
+    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: const Color(0xffe5eae7))),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if(title!=null) ...[Row(children:[Expanded(child:Text(title,style:const TextStyle(fontSize:16,fontWeight:FontWeight.w600))),if(trailing!=null) trailing]),const SizedBox(height:12)],
+      ...children
+    ]));
+  String get printerLabel {
+    for(final p in printers) {
+      if(p['uri']==settings.printer) {
+        final description=p['info']?.toString()??'';
+        return description.isEmpty?p['name'].toString():description;
+      }
+    }
+    return '未选择打印机';
+  }
+  String get statusLabel {
+    if(api==null) return '未连接服务';
+    switch(info['state']?.toString().toLowerCase()) {
+      case 'idle': return '空闲';
+      case 'processing': return '打印中';
+      case 'stopped': return '已停止';
+      default: return '已连接服务 · 设备状态待确认';
+    }
+  }
+  String get summary {
+    final paper=settings.driver['pageSize'];
+    final size=paper is Map ? (paper['label']??settings.paper).toString():settings.paper;
+    final sides=settings.sides=='one-sided'?'单面':settings.sides=='two-sided-long-edge'?'长边双面':'短边双面';
+    return '$size · ${settings.color?'彩色':'黑白'} · $sides · ${settings.copies} 份';
+  }
+  Widget devicePanel() => panel([
+    Row(children:[
+      Container(width:48,height:48,decoration:BoxDecoration(color:const Color(0xffe7efea),borderRadius:BorderRadius.circular(14)),
+        child:const Icon(Icons.print_outlined,color:Color(0xff365f53))),
+      const SizedBox(width:12),
+      Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(printerLabel,style:const TextStyle(fontSize:16,fontWeight:FontWeight.w600)),
+        const SizedBox(height:5), Text(statusLabel,style:const TextStyle(fontSize:12,color:Color(0xff64736d)))
+      ])),
+      IconButton(tooltip:api==null?'配置连接':'刷新设备',onPressed:busy?null:()=>api==null?setState(()=>tab=2):run(loadCapabilities),icon:Icon(api==null?Icons.chevron_right:Icons.refresh))
+    ]),
+    if(api!=null) ...[const SizedBox(height:12),
+      select('打印机',settings.printer,{'':'请选择打印机',for(final p in printers) p['uri'].toString():p['info']?.toString().isNotEmpty==true?p['info'].toString():p['name'].toString()},(v)=>run(() async {
+        setState(() {settings.printer=v;settings.driver={};adjusted=true;pdf=null;});
+        await loadCapabilities(); await prepare();
+      }))]
+  ]);
+  Widget presetPanel() => panel([
+    if(presets.isEmpty) const Text('暂无打印方案，可将当前设置保存为新方案。',style:TextStyle(color:Color(0xff64736d))),
+    Wrap(spacing:8,runSpacing:4,children:[
+      for(final p in presets) ChoiceChip(label:Text(p['name'].toString()),selected:selectedPreset==p['name'],onSelected:busy?null:(_)=>run(() async{
+        setState(() {applyPreset(p);pdf=null;}); await loadCapabilities();await prepare();
+      })),
+      ChoiceChip(label:const Text('自定义'),selected:selectedPreset==null,onSelected:busy?null:(_)=>setState((){selectedPreset=null;advanced=true;adjusted=true;}))
+    ]),
+    const SizedBox(height:8),Text(summary,style:const TextStyle(color:Color(0xff64736d),fontSize:13)),
+    Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:busy||api==null||settings.printer.isEmpty?null:savePreset,icon:const Icon(Icons.add,size:18),label:const Text('保存方案')))
+  ],title:adjusted?'打印方案 · 已调整':'打印方案');
+  Widget printSettings() => panel([
     if(capabilities['paperSizes'] is List && (capabilities['paperSizes'] as List).isNotEmpty)
       driverChoice('纸张尺寸','pageSize','paperSizes')
     else select('纸张尺寸',settings.paper,{'A4':'A4','A5':'A5','A3':'A3','Letter':'Letter'},(v)=>change(()=>settings.paper=v)),
     if(capabilities['mediaTypes'] is List && (capabilities['mediaTypes'] as List).isNotEmpty)
       driverChoice('纸张类型','mediaType','mediaTypes')
     else select('纸张类型',settings.media,{'plain':'普通纸','photo':'照片纸','auto':'自动'},(v)=>change(()=>settings.media=v)),
-    driverChoice('打印质量','quality','qualities'),
+    const SizedBox(height:12),
+    const Text('色彩模式',style:TextStyle(fontWeight:FontWeight.w500)),
+    const SizedBox(height:8),
+    SegmentedButton<bool>(segments:const [
+      ButtonSegment(value:false,label:Text('黑白'),icon:Icon(Icons.tonality)),
+      ButtonSegment(value:true,label:Text('彩色'),icon:Icon(Icons.palette_outlined))
+    ],selected:{settings.color},onSelectionChanged:busy?null:(v)=>setState((){settings.color=v.first;adjusted=true;})),
+    const SizedBox(height:12),
     select('单双面',settings.sides,{'one-sided':'单面','two-sided-long-edge':'双面 · 长边翻转','two-sided-short-edge':'双面 · 短边翻转'},(v)=>setState((){settings.sides=v;adjusted=true;})),
-    select('色彩',settings.color?'color':'mono',{'color':'彩色','mono':'黑白'},(v)=>setState((){settings.color=v=='color';adjusted=true;})),
-    select('方向',settings.orientation,{'auto':'自动','portrait':'纵向','landscape':'横向'},(v)=>change(()=>settings.orientation=v)),
-    select('缩放',settings.scaling,{'auto':'自动','fit':'适应页面','none':'实际大小','fill':'填充页面'},(v)=>change(()=>settings.scaling=v)),
-    select('每张页数',settings.numberUp.toString(),{for(final i in [1,2,4,6,9,16]) '$i':'$i'},(v)=>setState((){settings.numberUp=int.parse(v);adjusted=true;})),
-    TextFormField(key:ValueKey(selectedPreset),initialValue:settings.range,enabled:!busy,decoration:const InputDecoration(labelText:'页码范围（留空为全部）',hintText:'1-3,5'),onChanged:(v)=>settings.range=v.trim()),
-    Row(children:[const Expanded(child:Text('打印份数')),IconButton(onPressed:busy||settings.copies<=1?null:()=>setState(()=>settings.copies--),icon:const Icon(Icons.remove)),Text('${settings.copies}'),IconButton(onPressed:busy||settings.copies>=99?null:()=>setState(()=>settings.copies++),icon:const Icon(Icons.add))]),
-    OutlinedButton(onPressed:busy||api==null||settings.printer.isEmpty?null:savePreset,child:const Text('保存为新方案')),
-  ]);
-  Widget document() => ListView(padding:const EdgeInsets.all(16),children:[
-    FilledButton.tonalIcon(onPressed:busy?null:pick,icon:const Icon(Icons.upload_file),label:const Text('选择文档或图片')),
-    if(name!=null) Padding(padding:const EdgeInsets.symmetric(vertical:12),child:Text(name!,style:Theme.of(context).textTheme.titleMedium)),
-    if(pdf!=null) SizedBox(height:360,child:ClipRRect(borderRadius:BorderRadius.circular(12),child:PdfViewer.data(pdf!,sourceName:'${name ?? "document"}-${identityHashCode(pdf)}',key:ValueKey(pdf)))),
-    if(path!=null && pdf==null && api!=null) TextButton(onPressed:busy?null:()=>run(prepare),child:const Text('重新预览')),
-    if(api==null) const Text('请先在设置中连接 CUPS Web') else printSettings(),
+    Row(children:[const Expanded(child:Text('打印份数')),IconButton.filledTonal(onPressed:busy||settings.copies<=1?null:()=>setState((){settings.copies--;adjusted=true;}),icon:const Icon(Icons.remove)),SizedBox(width:42,child:Text('${settings.copies}',textAlign:TextAlign.center)),IconButton.filledTonal(onPressed:busy||settings.copies>=99?null:()=>setState((){settings.copies++;adjusted=true;}),icon:const Icon(Icons.add))]),
+    const Divider(height:24),
+    ListTile(contentPadding:EdgeInsets.zero,title:const Text('更多打印设置'),trailing:Icon(advanced?Icons.expand_less:Icons.expand_more),onTap:busy?null:()=>setState(()=>advanced=!advanced)),
+    if(advanced) ...[
+      driverChoice('打印质量','quality','qualities'),
+      select('方向',settings.orientation,{'auto':'自动','portrait':'纵向','landscape':'横向'},(v)=>change(()=>settings.orientation=v)),
+      select('缩放',settings.scaling,{'auto':'自动','fit':'适应页面','none':'实际大小','fill':'填充页面'},(v)=>change(()=>settings.scaling=v)),
+      select('每张页数',settings.numberUp.toString(),{for(final i in [1,2,4,6,9,16]) '$i':'$i'},(v)=>setState((){settings.numberUp=int.parse(v);adjusted=true;})),
+      TextFormField(key:ValueKey(selectedPreset),initialValue:settings.range,enabled:!busy,decoration:const InputDecoration(labelText:'页码范围（留空为全部）',hintText:'1-3,5'),onChanged:(v)=>settings.range=v.trim()),
+    ]
+  ],title:'打印设置');
+  Widget previewPanel(double height) => panel([
+    if(name==null) ...[
+      const SizedBox(height:24),const Icon(Icons.description_outlined,size:48,color:Color(0xff6f9184)),
+      const SizedBox(height:12),const Text('选择需要打印的文件',textAlign:TextAlign.center,style:TextStyle(fontSize:18,fontWeight:FontWeight.w600)),
+      const SizedBox(height:8),const Text('PDF、Word、表格、图片等\n也可从微信或文件管理器直接打开',textAlign:TextAlign.center,style:TextStyle(color:Color(0xff64736d),height:1.6)),
+      const SizedBox(height:20),
+    ] else ...[
+      Text(name!,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w600,fontSize:15)),
+      const SizedBox(height:12),
+      if(pdf!=null) SizedBox(height:height,child:ClipRRect(borderRadius:BorderRadius.circular(12),child:PdfViewer.data(pdf!,sourceName:'${name ?? "document"}-${identityHashCode(pdf)}',key:ValueKey(pdf)))),
+      if(pdf==null && api!=null) TextButton(onPressed:busy?null:()=>run(prepare),child:const Text('重新预览')),
+      if(pdf!=null) const Padding(padding:EdgeInsets.only(top:8),child:Text('原始文档预览，最终版式以打印设置为准',style:TextStyle(fontSize:12,color:Color(0xff64736d)))),
+      const SizedBox(height:12),
+    ],
+    FilledButton.tonalIcon(onPressed:busy?null:pick,icon:const Icon(Icons.upload_file_outlined),label:Text(name==null?'选择文件':'更换文件'))
+  ],title:name==null?null:'文档预览');
+  Widget controls() => Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    devicePanel(),if(api!=null) ...[presetPanel(),printSettings()],
     if(uncertain) OutlinedButton(onPressed:busy?null:()=>setState(()=>uncertain=false),child:const Text('已核对，允许再次打印')),
   ]);
+  Widget document() => LayoutBuilder(builder:(context, constraints){
+    if(constraints.maxWidth>=800 && name!=null) {
+      return Padding(padding:const EdgeInsets.all(20),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Expanded(flex:6,child:ListView(children:[previewPanel((constraints.maxHeight-140).clamp(260.0,720.0).toDouble())])),
+        const SizedBox(width:16),Expanded(flex:5,child:ListView(children:[controls()]))
+      ]));
+    }
+    return ListView(padding:const EdgeInsets.fromLTRB(16,8,16,20),children:[
+      if(name==null) ...[devicePanel(),previewPanel(360),if(api!=null) presetPanel()]
+      else ...[previewPanel(360),controls()]
+    ]);
+  });
+  Widget historyPage() => RefreshIndicator(onRefresh:history,child:ListView(
+    physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(16),children:[
+      Row(children:[const Expanded(child:Text('打印记录',style:TextStyle(fontSize:20,fontWeight:FontWeight.w600))),IconButton(onPressed:busy?null:history,icon:const Icon(Icons.refresh))]),
+      if(records.isEmpty) panel([const Padding(padding:EdgeInsets.symmetric(vertical:28),child:Text('暂无记录，下拉刷新',textAlign:TextAlign.center))]),
+      for(final r in records) panel([Row(children:[
+        const Icon(Icons.description_outlined,color:Color(0xff426d60)),const SizedBox(width:12),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(r['filename']?.toString()??'文档',style:const TextStyle(fontWeight:FontWeight.w600)),
+          const SizedBox(height:5),Text('任务 ${r['jobId']??''} · ${r['status']??'未知'}',style:const TextStyle(color:Color(0xff64736d),fontSize:13)),
+          if(r['createdAt']!=null) Text(r['createdAt'].toString(),style:const TextStyle(fontSize:12,color:Color(0xff64736d))),
+        ])),
+        if(r['pages']!=null) Text('${r['pages']} 页')
+      ])])
+    ]));
+  Widget settingsPage() => ListView(padding:const EdgeInsets.all(16),children:[
+    panel([
+      TextField(controller:address,enabled:!busy,decoration:const InputDecoration(labelText:'HTTPS 服务地址',hintText:'https://printer.example.com')),
+      const SizedBox(height:12),
+      TextField(controller:token,enabled:!busy,obscureText:true,decoration:const InputDecoration(labelText:'API Key')),
+      const SizedBox(height:16),FilledButton(onPressed:busy?null:connect,child:const Text('验证并保存连接'))
+    ],title:'服务连接'),
+    panel([ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.lock_outline),title:const Text('清除本机连接'),subtitle:const Text('删除设备中保存的访问凭证'),onTap:busy?null:()async{
+      await store.deleteAll();if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;info={};capabilities={};settings.printer='';selectedPreset=null;});
+    })],title:'安全'),
+    panel([Row(children:[SvgPicture.asset('assets/logo.svg',width:48,height:48),const SizedBox(width:12),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.2.0 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
+    ]))])],title:'关于')
+  ]);
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar:AppBar(title:const Text('Printer'),actions:[IconButton(onPressed:busy?null:()=>setState(()=>tab=2),icon:const Icon(Icons.settings_outlined))]),
-    body:SafeArea(child:Column(children:[
-      if(busy) const LinearProgressIndicator(),
-      if(message.isNotEmpty) Padding(padding:const EdgeInsets.all(12),child:Text(message)),
-      Expanded(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:760),child:tab==0?document():tab==1?
-        ListView(children:[TextButton(onPressed:busy?null:history,child:const Text('刷新记录')),for(final r in records) ListTile(title:Text(r['filename']?.toString()??'文档'),subtitle:Text('任务 ${r['jobId']??''} · ${r['status']??''}'))]):
-        ListView(padding:const EdgeInsets.all(20),children:[
-          TextField(controller:address,enabled:!busy,decoration:const InputDecoration(labelText:'HTTPS 服务地址',hintText:'https://printer.example.com')),
-          TextField(controller:token,enabled:!busy,obscureText:true,decoration:const InputDecoration(labelText:'API Key')),
-          const SizedBox(height:20),FilledButton(onPressed:busy?null:connect,child:const Text('验证并保存连接')),
-          TextButton(onPressed:busy?null:()async{await store.deleteAll();if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;});},child:const Text('清除本机连接')),
-        ])))),
-      if(tab==0 && path!=null) Padding(padding:const EdgeInsets.all(16),child:SizedBox(width:760,child:FilledButton.icon(onPressed:busy||uncertain||api==null||pdf==null||settings.printer.isEmpty?null:submit,icon:const Icon(Icons.print),label:const Text('确认打印')))),
-    ])),
-    bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v){if(busy)return;setState(()=>tab=v);if(v==1)history();},destinations:const [
-      NavigationDestination(icon:Icon(Icons.print_outlined),label:'打印'),
+  Widget build(BuildContext context) {
+    final wide=MediaQuery.sizeOf(context).width>=800;
+    final destinations=const [
+      NavigationDestination(icon:Icon(Icons.print_outlined),selectedIcon:Icon(Icons.print),label:'打印'),
       NavigationDestination(icon:Icon(Icons.history),label:'记录'),
-      NavigationDestination(icon:Icon(Icons.settings_outlined),label:'设置')]),
-  );
+      NavigationDestination(icon:Icon(Icons.settings_outlined),label:'设置')];
+    void navigate(int v){if(busy)return;setState(()=>tab=v);if(v==1)history();}
+    final content=Column(children:[
+      if(busy) const LinearProgressIndicator(minHeight:2),
+      if(message.isNotEmpty) Padding(padding:const EdgeInsets.fromLTRB(16,8,16,0),child:Material(color:const Color(0xffe7efea),borderRadius:BorderRadius.circular(12),child:ListTile(dense:true,title:Text(message),trailing:IconButton(onPressed:()=>setState(()=>message=''),icon:const Icon(Icons.close,size:18))))),
+      Expanded(child:Center(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:tab==0?1280:760),child:tab==0?document():tab==1?historyPage():settingsPage()))),
+      if(tab==0 && path!=null) Container(color:Colors.white,padding:const EdgeInsets.fromLTRB(20,12,20,12),child:Row(children:[
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('打印参数',style:TextStyle(fontSize:12,color:Color(0xff64736d))),Text(summary,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w600,fontSize:13))])),
+        const SizedBox(width:12),FilledButton.icon(onPressed:busy||uncertain||api==null||pdf==null||settings.printer.isEmpty?null:submit,icon:const Icon(Icons.print_outlined),label:const Text('确认打印'))
+      ]))
+    ]);
+    return Scaffold(
+      appBar:AppBar(title:Row(children:[SvgPicture.asset('assets/logo.svg',width:34,height:34),const SizedBox(width:10),const Text('轻印',style:TextStyle(fontWeight:FontWeight.w700,letterSpacing:1))])),
+      body:SafeArea(child:wide?Row(children:[
+        NavigationRail(backgroundColor:Colors.white,selectedIndex:tab,onDestinationSelected:navigate,labelType:NavigationRailLabelType.all,
+          destinations:const [NavigationRailDestination(icon:Icon(Icons.print_outlined),label:Text('打印')),NavigationRailDestination(icon:Icon(Icons.history),label:Text('记录')),NavigationRailDestination(icon:Icon(Icons.settings_outlined),label:Text('设置'))]),
+        Expanded(child:content)
+      ]):content),
+      bottomNavigationBar:wide?null:NavigationBar(selectedIndex:tab,onDestinationSelected:navigate,destinations:destinations),
+    );
+  }
   @override
   void dispose(){channel.setMethodCallHandler(null);address.dispose();token.dispose();super.dispose();}
 }
