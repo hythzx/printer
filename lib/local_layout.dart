@@ -46,7 +46,8 @@ const _closing='，。！？；：、）》】」』〕〉”’…％';
 const _opening='（《【「『〔〈“‘';
 /// Keep paired punctuation with its neighbour; preserve ordinary Latin words.
 List<String> splitCjk(String word) {
-  if(word.isEmpty || !_cjk.hasMatch(word)) return [word];
+  if(word.isEmpty) return [word];
+  if(!_cjk.hasMatch(word)) return RegExp(r'\S+\s*|\s+').allMatches(word).map((m)=>m.group(0)!).toList();
   final out=<String>[]; var pending=''; var latin='';
   void flush(){if(latin.isNotEmpty){out.add(pending+latin);pending='';latin='';}}
   for(final rune in word.runes){
@@ -54,6 +55,7 @@ List<String> splitCjk(String word) {
     if(_opening.contains(c)){flush();pending+=c;}
     else if(_closing.contains(c)){flush();if(out.isNotEmpty && pending.isEmpty){out[out.length-1]+=c;}else{pending+=c;}}
     else if(_cjk.hasMatch(c)){flush();out.add(pending+c);pending='';}
+    else if(c==' '||c=='\t'){flush();if(out.isNotEmpty){out[out.length-1]+=c;}else{pending+=c;}}
     else{latin+=c;}
   }
   flush();if(pending.isNotEmpty){if(out.isEmpty){out.add(pending);}else{out[out.length-1]+=pending;}}
@@ -71,7 +73,7 @@ Future<Uint8List> buildLocalPdf(String source,LayoutOptions o,PdfPageFormat page
   final blocks=<pw.Widget>[];
   final align=switch(o.align){'left'=>pw.TextAlign.left,'center'=>pw.TextAlign.center,_=>pw.TextAlign.justify};
   pw.TextStyle style({double? size,bool strong=false,bool italic=false,PdfColor? color})=>pw.TextStyle(
-    font:strong?bold:regular,fontSize:size??o.size,fontStyle:italic?pw.FontStyle.italic:pw.FontStyle.normal,
+    font:strong?bold:regular,fontSize:size??o.size,decoration:italic?pw.TextDecoration.underline:pw.TextDecoration.none,
     color:color??PdfColors.black,lineSpacing:(size??o.size)*(o.line-1),wordSpacing:0);
   pw.Widget rich(List<pw.InlineSpan> children,{double? size,bool strong=false,pw.TextAlign? alignment})=>pw.RichText(
     text:pw.TextSpan(style:style(size:size,strong:strong),children:children),
