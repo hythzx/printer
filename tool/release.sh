@@ -19,8 +19,15 @@ tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tai
   --out Printer-Android.apk "$tmp/aligned.apk"
 "$tools/apksigner" verify --verbose --print-certs Printer-Android.apk > "$tmp/verified.txt"
 # Compare the APK signer with the actual key entry (not the temporary debug signer).
-expected="$(keytool -list -v -keystore "$tmp/release.jks" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD -J-Duser.language=en -J-Duser.country=US | awk '/SHA256:/{print $2;exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-actual="$(awk -F ': ' '/Signer #1 certificate SHA-256 digest:/{print $2;exit}' "$tmp/verified.txt" | tr '[:upper:]' '[:lower:]')"
+# Hash the exported DER certificate directly: independent of keytool locale or formatting.
+keytool -exportcert -keystore "$tmp/release.jks" -alias "$ANDROID_KEY_ALIAS" \
+  -storepass:env ANDROID_KEYSTORE_PASSWORD -file "$tmp/signer.der"
+expected="$(sha256sum "$tmp/signer.der" | cut -d ' ' -f 1)"
+actual="$(awk -F ': ' '/^Signer #1 certificate SHA-256 digest:/{print $2;exit}' "$tmp/verified.txt" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+signer_count="$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' "$tmp/verified.txt" || true)"
+echo "Expected certificate SHA-256: $expected"
+echo "APK certificate SHA-256: ${actual:-unavailable}; signer count: $signer_count"
+[[ "$signer_count" == 1 ]] || { rm -f Printer-Android.apk; echo "::error::Expected exactly one APK signer"; exit 1; }
 [[ -n "$expected" && "$expected" == "$actual" ]] || { rm -f Printer-Android.apk; echo "::error::APK signer fingerprint mismatch"; exit 1; }
 echo "Release certificate SHA-256: $actual"
 rm -f Printer-Android.apk.idsig
