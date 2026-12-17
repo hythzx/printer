@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class PrinterPrintService : PrintService() {
     private val main=Handler(Looper.getMainLooper())
     private val worker=Executors.newSingleThreadExecutor()
-    private val discoveryWorker=Executors.newSingleThreadExecutor()
+    private val discoveryWorker=Executors.newFixedThreadPool(2)
     private data class Task(val job:PrintJob,val canceled:AtomicBoolean=AtomicBoolean(false))
     private val tasks=mutableMapOf<String,Task>()
     // Persist the submission guard before network I/O. Never auto-resubmit an ambiguous job.
@@ -31,6 +31,7 @@ class PrinterPrintService : PrintService() {
         private var running=false
         private var inFlight=false
         private var refreshRequested=false
+        private var pending:java.util.concurrent.Future<*>?=null
         private val tracked=mutableSetOf<PrinterId>()
         private var ids=emptySet<PrinterId>()
         private val refresh=Runnable{reload()}
@@ -70,7 +71,7 @@ class PrinterPrintService : PrintService() {
             if(cachedDevices.isNotEmpty())publish(cachedDevices)
             val previous=cachedDevices
             inFlight=true
-            discoveryWorker.execute{
+            pending=discoveryWorker.submit{
                 val client=CupsSystemClient(config)
                 val result=runCatching{
                     val listed=client.printers().mapNotNull{p->
@@ -81,7 +82,7 @@ class PrinterPrintService : PrintService() {
                     }.toMap()
                     // Publish the queue list before potentially slow per-printer IPP queries.
                     main.post{
-                        if(!destroyed&&cachedConnection==config){cachedDevices=listed;publish(listed)}
+                        if(!destroyed&&cachedConnection==config&&runCatching{PrintCredentials.read(this@PrinterPrintService)}.getOrNull()==config){cachedDevices=listed;publish(listed)}
                     }
                     listed.mapValues{(_,d)->
                         val info=runCatching{client.info(d.uri)}.getOrNull()
@@ -112,7 +113,7 @@ class PrinterPrintService : PrintService() {
         override fun onValidatePrinters(printerIds:List<PrinterId>){reload()}
         override fun onStartPrinterStateTracking(printerId:PrinterId){tracked.add(printerId);reload()}
         override fun onStopPrinterStateTracking(printerId:PrinterId){tracked.remove(printerId);if(!running&&tracked.isEmpty())main.removeCallbacks(refresh)}
-        override fun onDestroy(){destroyed=true;running=false;tracked.clear();main.removeCallbacks(refresh)}
+        override fun onDestroy(){destroyed=true;running=false;tracked.clear();main.removeCallbacks(refresh);pending?.cancel(true);pending=null}
     }
     override fun onPrintJobQueued(printJob:PrintJob){
         val id=printJob.id.toString()
