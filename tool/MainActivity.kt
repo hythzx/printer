@@ -14,7 +14,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        cacheDir.listFiles()?.filter { it.name.startsWith("incoming-") && System.currentTimeMillis()-it.lastModified()>86400000 }?.forEach { it.delete() }
+        cacheDir.listFiles()?.filter { (it.name.startsWith("incoming-") || it.name.startsWith("system-print-")) && System.currentTimeMillis()-it.lastModified()>86400000 }?.forEach { it.delete() }
         capture(intent)
     }
     override fun onNewIntent(intent: Intent) {
@@ -33,6 +33,26 @@ class MainActivity : FlutterActivity() {
     }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger,"printer/system").setMethodCallHandler { call,result ->
+            try {
+                when(call.method){
+                    "getConnection" -> {
+                        val config=PrintCredentials.read(this)
+                        result.success(config?.let{mapOf("url" to it.url,"key" to it.token)})
+                    }
+                    "saveConnection" -> {
+                        PrintCredentials.save(this,call.argument<String>("url")?:error("Missing URL"),call.argument<String>("key")?:error("Missing key"))
+                        result.success(null)
+                    }
+                    "clearConnection" -> {PrintCredentials.clear(this);result.success(null)}
+                    "openSettings" -> {
+                        startActivity(Intent(android.provider.Settings.ACTION_PRINT_SETTINGS))
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }catch(e:Exception){result.error("SYSTEM_PRINT","系统打印服务设置操作失败",null)}
+        }
         channel = MethodChannel(engine.dartExecutor.binaryMessenger,"printer/files")
         channel!!.setMethodCallHandler { call, result ->
             if(call.method!="take") {result.notImplemented();return@setMethodCallHandler}
