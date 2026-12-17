@@ -495,7 +495,7 @@ class _HomeState extends State<Home> {
       await systemPrint.invokeMethod('clearConnection');await store.delete(key:'url');await store.delete(key:'key');if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;info={};capabilities={};settings.printer='';selectedPreset=null;});
     })],title:'安全'),
     panel([Row(children:[SvgPicture.asset('assets/logo.svg',width:48,height:48),const SizedBox(width:12),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.5.0 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
+      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.5.1 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
     ]))])],title:'关于')
   ]);
   @override

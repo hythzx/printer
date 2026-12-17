@@ -16,66 +16,104 @@ import java.util.concurrent.atomic.AtomicBoolean
 class PrinterPrintService : PrintService() {
     private val main=Handler(Looper.getMainLooper())
     private val worker=Executors.newSingleThreadExecutor()
-    private val discoveryWorker=Executors.newSingleThreadExecutor()
+    private val discoveryWorker=Executors.newFixedThreadPool(2)
     private data class Task(val job:PrintJob,val canceled:AtomicBoolean=AtomicBoolean(false))
     private val tasks=mutableMapOf<String,Task>()
     // Persist the submission guard before network I/O. Never auto-resubmit an ambiguous job.
     private val journal get()=getSharedPreferences("system_print_submissions",MODE_PRIVATE)
     private data class Device(val uri:String,val label:String,val state:String,val caps:SystemCaps?)
+    // Service-wide cache survives discovery-session recreation. Access only on main thread.
+    private var cachedConnection:PrintConnection?=null
+    private var cachedDevices=emptyMap<String,Device>()
     override fun onCreatePrinterDiscoverySession():PrinterDiscoverySession=Discovery()
     private inner class Discovery:PrinterDiscoverySession(){
-        private var generation=0
         private var destroyed=false
         private var running=false
+        private var inFlight=false
+        private var refreshRequested=false
+        private var pending:java.util.concurrent.Future<*>?=null
+        private val tracked=mutableSetOf<PrinterId>()
         private var ids=emptySet<PrinterId>()
-        private val refresh=object:Runnable{
-            override fun run(){if(running&&!destroyed){reload();main.postDelayed(this,30000)}}
+        private val refresh=Runnable{reload()}
+        private fun schedule(delay:Long){
+            main.removeCallbacks(refresh)
+            if(!destroyed&&(running||tracked.isNotEmpty()))main.postDelayed(refresh,delay)
+        }
+        private fun publish(devices:Map<String,Device>,offline:Boolean=false){
+            if(destroyed)return
+            val printers=devices.map{(key,d)->
+                val id=generatePrinterId(key)
+                val capabilities=d.caps?.let{runCatching{it.build(id)}.getOrNull()}
+                val status=when{
+                    offline||capabilities==null||d.state=="stopped"->PrinterInfo.STATUS_UNAVAILABLE
+                    d.state=="processing"->PrinterInfo.STATUS_BUSY
+                    else->PrinterInfo.STATUS_IDLE
+                }
+                val b=PrinterInfo.Builder(id,d.label,status).setDescription("轻印 · CUPS Web")
+                capabilities?.let{b.setCapabilities(it)}
+                b.build()
+            }
+            val next=printers.map{it.id}.toSet()
+            removePrinters((ids-next).toList())
+            addPrinters(printers)
+            ids=next
         }
         private fun reload(){
-            val seq=++generation
-            discoveryWorker.execute{
+            if(destroyed)return
+            if(inFlight){refreshRequested=true;return}
+            main.removeCallbacks(refresh)
+            val config=try{PrintCredentials.read(this@PrinterPrintService)}catch(e:Exception){
+                android.util.Log.w("PrinterDiscovery","Cannot read connection: "+e.javaClass.simpleName)
+                publish(emptyMap());schedule(5000);return
+            }
+            if(config!=cachedConnection){cachedConnection=config;cachedDevices=emptyMap();publish(emptyMap())}
+            if(config==null){publish(emptyMap());schedule(5000);return}
+            if(cachedDevices.isNotEmpty())publish(cachedDevices)
+            val previous=cachedDevices
+            inFlight=true
+            pending=discoveryWorker.submit{
+                val client=CupsSystemClient(config)
                 val result=runCatching{
-                    val config=PrintCredentials.read(this@PrinterPrintService)?:return@runCatching emptyList<Pair<String,Device>>()
-                    val client=CupsSystemClient(config)
-                    client.printers().mapNotNull{p->
+                    val listed=client.printers().mapNotNull{p->
                         val uri=p.optString("uri")
                         if(uri.isBlank())return@mapNotNull null
-                        val info=runCatching{client.info(uri)}.getOrNull()
-                        val options=runCatching{client.options(uri)}.getOrNull()
-                        val caps=if(info!=null&&options!=null)runCatching{SystemCaps.parse(info,options)}.getOrNull() else null
-                        printerKey(config,uri) to Device(uri,p.optString("info").ifBlank{p.optString("name",uri)},info?.optString("state").orEmpty(),caps)
+                        val key=printerKey(config,uri)
+                        key to Device(uri,p.optString("info").ifBlank{p.optString("name",uri)},previous[key]?.state.orEmpty(),previous[key]?.caps)
+                    }.toMap()
+                    // Publish the queue list before potentially slow per-printer IPP queries.
+                    main.post{
+                        if(!destroyed&&cachedConnection==config&&runCatching{PrintCredentials.read(this@PrinterPrintService)}.getOrNull()==config){cachedDevices=listed;publish(listed)}
+                    }
+                    listed.mapValues{(_,d)->
+                        val info=runCatching{client.info(d.uri)}.getOrNull()
+                        val options=runCatching{client.options(d.uri)}.getOrNull()
+                        val caps=if(options!=null)runCatching{SystemCaps.parse(info?:org.json.JSONObject(),options)}.getOrNull() else null
+                        d.copy(state=info?.optString("state")?:d.state,caps=caps?:d.caps)
                     }
                 }
                 main.post{
-                    if(destroyed||seq!=generation)return@post
+                    inFlight=false
+                    if(destroyed)return@post
+                    val current=runCatching{PrintCredentials.read(this@PrinterPrintService)}.getOrNull()
+                    if(current!=config){cachedConnection=null;cachedDevices=emptyMap();publish(emptyMap());reload();return@post}
                     val devices=result.getOrNull()
-                    if(devices==null){
-                        removePrinters(ids.toList());ids=emptySet();return@post
+                    if(devices!=null){cachedDevices=devices;publish(devices)}
+                    else{
+                        android.util.Log.w("PrinterDiscovery","Queue refresh failed: "+result.exceptionOrNull()?.javaClass?.simpleName)
+                        publish(cachedDevices,offline=true)
                     }
-                    val printers=devices.map{(key,d)->
-                        val id=generatePrinterId(key)
-                        val status=when{
-                            d.caps==null||d.state=="stopped"->PrinterInfo.STATUS_UNAVAILABLE
-                            d.state=="processing"->PrinterInfo.STATUS_BUSY
-                            else->PrinterInfo.STATUS_IDLE
-                        }
-                        val b=PrinterInfo.Builder(id,d.label,status).setDescription("轻印 · CUPS Web")
-                        d.caps?.let{b.setCapabilities(it.build(id))}
-                        b.build()
-                    }
-                    val next=printers.map{it.id}.toSet()
-                    removePrinters((ids-next).toList())
-                    addPrinters(printers)
-                    ids=next
+                    val again=refreshRequested
+                    refreshRequested=false
+                    schedule(if(again||devices==null)5000 else 30000)
                 }
             }
         }
-        override fun onStartPrinterDiscovery(priorityList:List<PrinterId>){running=true;main.removeCallbacks(refresh);refresh.run()}
-        override fun onStopPrinterDiscovery(){running=false;main.removeCallbacks(refresh)}
+        override fun onStartPrinterDiscovery(priorityList:List<PrinterId>){running=true;reload()}
+        override fun onStopPrinterDiscovery(){running=false;if(tracked.isEmpty())main.removeCallbacks(refresh)}
         override fun onValidatePrinters(printerIds:List<PrinterId>){reload()}
-        override fun onStartPrinterStateTracking(printerId:PrinterId){reload()}
-        override fun onStopPrinterStateTracking(printerId:PrinterId){}
-        override fun onDestroy(){destroyed=true;running=false;generation++;main.removeCallbacks(refresh)}
+        override fun onStartPrinterStateTracking(printerId:PrinterId){tracked.add(printerId);reload()}
+        override fun onStopPrinterStateTracking(printerId:PrinterId){tracked.remove(printerId);if(!running&&tracked.isEmpty())main.removeCallbacks(refresh)}
+        override fun onDestroy(){destroyed=true;running=false;tracked.clear();main.removeCallbacks(refresh);pending?.cancel(true);pending=null}
     }
     override fun onPrintJobQueued(printJob:PrintJob){
         val id=printJob.id.toString()
