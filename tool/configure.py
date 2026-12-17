@@ -25,8 +25,20 @@ for action in ['SEND','VIEW']:
     ET.SubElement(f,'category',{a('name'):'android.intent.category.DEFAULT'})
     for mime in ['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.ms-powerpoint','application/vnd.openxmlformats-officedocument.presentationml.presentation','application/ofd','image/jpeg','image/png','text/plain']:
         ET.SubElement(f,'data',{a('mimeType'):mime})
+service_name='net.hythzx.printer.PrinterPrintService'
+for old in list(app.findall('service')):
+    if old.get(a('name'))==service_name:
+        app.remove(old)
+service=ET.SubElement(app,'service',{a('name'):service_name,a('label'):'轻印打印服务',a('permission'):'android.permission.BIND_PRINT_SERVICE',a('exported'):'true'})
+f=ET.SubElement(service,'intent-filter')
+ET.SubElement(f,'action',{a('name'):'android.printservice.PrintService'})
+ET.SubElement(service,'meta-data',{a('name'):'android.printservice',a('resource'):'@xml/print_service'})
+xml_dir=Path('android/app/src/main/res/xml')
+xml_dir.mkdir(parents=True,exist_ok=True)
+ET.ElementTree(ET.Element('print-service',{a('settingsActivity'):'net.hythzx.printer.MainActivity'})).write(xml_dir/'print_service.xml',encoding='utf-8',xml_declaration=True)
 root.write(p,encoding='utf-8',xml_declaration=True)
-shutil.copyfile('tool/MainActivity.kt','android/app/src/main/kotlin/net/hythzx/printer/MainActivity.kt')
+for source in Path('tool').glob('*.kt'):
+    shutil.copyfile(source,Path('android/app/src/main/kotlin/net/hythzx/printer')/source.name)
 
 # Render the checked-in SVG into the standard Android launcher densities.
 for density, size in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)]:
