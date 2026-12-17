@@ -9,7 +9,7 @@ import android.printservice.PrinterDiscoverySession
 import android.os.Handler
 import android.os.Looper
 import java.io.File
-import java.io.FileInputStream
+import android.os.ParcelFileDescriptor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -99,8 +99,8 @@ class PrinterPrintService : PrintService() {
             var remoteId:Int?=null
             var problem:String?=null
             try{
-                descriptor.use{fd->
-                    if(task.canceled.get())return@use
+                ParcelFileDescriptor.AutoCloseInputStream(descriptor).use outer@{input->
+                    if(task.canceled.get())return@outer
                     val config=PrintCredentials.read(this)?:error("请先在轻印配置服务连接")
                     val cups=CupsSystemClient(config);client=cups
                     val device=cups.printers().firstOrNull{printerKey(config,it.optString("uri"))==localId}?:error("打印机已失效，请重新选择")
@@ -117,18 +117,16 @@ class PrinterPrintService : PrintService() {
                     check(!color||(caps.color and PrintAttributes.COLOR_MODE_COLOR)!=0){"打印机不支持彩色"}
                     check(attrs.duplexMode==0||(caps.duplex and attrs.duplexMode)!=0){"打印机不支持所选双面模式"}
                     val target=File.createTempFile("system-print-",".pdf",cacheDir);file=target
-                    FileInputStream(fd.fileDescriptor).use{input->
                         target.outputStream().use{out->
                             val buffer=ByteArray(65536);var total=0L
                             while(true){
-                                if(task.canceled.get())return@use
+                                if(task.canceled.get())return@outer
                                 val n=input.read(buffer);if(n<0)break
                                 total+=n;check(total<=64L*1024*1024){"文件超过64 MB"};out.write(buffer,0,n)
                             }
                         }
-                    }
-                    if(task.canceled.get())return@use
-                    check(target.inputStream().use{String(it.readNBytes(5),Charsets.US_ASCII)}=="%PDF-"){"系统文档不是 PDF"}
+                    if(task.canceled.get())return@outer
+                    check(target.inputStream().use{String(ByteArray(5).also{header->java.io.DataInputStream(it).readFully(header)},Charsets.US_ASCII)}=="%PDF-"){"系统文档不是 PDF"}
                     val fields=mapOf("printer" to printer,"sides" to sides,"color" to color.toString(),
                         "copies" to info.copies.coerceAtLeast(1).toString(),"orientation" to "auto",
                         "print_scaling" to "none","number_up" to "1",
