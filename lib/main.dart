@@ -52,6 +52,22 @@ class _HomeState extends State<Home> {
   bool busy = false, uncertain = false, adjusted = false;
   int tab = 0;
   bool advanced = false;
+  bool textMode = false;
+  final quickText = TextEditingController();
+  bool get hasSource => textMode ? quickText.text.trim().isNotEmpty : path != null;
+  void switchMode(bool value) {
+    if (busy || uncertain || textMode == value) return;
+    setState(() { textMode=value; path=null; name=value?'文字速印.txt':null; pdf=null; settings.range=''; message=''; });
+  }
+  void textChanged(String value) {
+    setState(() { pdf=null; message=''; });
+  }
+  Future<void> pasteText() async {
+    final data=await Clipboard.getData(Clipboard.kTextPlain);
+    if(!mounted || busy || uncertain || !textMode || data?.text==null) return;
+    quickText.text=data!.text!;
+    textChanged(quickText.text);
+  }
   String message = '';
   @override
   void initState() {
@@ -106,7 +122,7 @@ class _HomeState extends State<Home> {
       applyPreset(Map<String,dynamic>.from(defaults['preset'] as Map));
     }
     await loadCapabilities();
-    if(path != null) await prepare();
+    if(hasSource) await prepare();
   });
   void applyPreset(Json p) {
     settings.apply(Map<String,dynamic>.from(p['settings'] as Map));
@@ -132,10 +148,21 @@ class _HomeState extends State<Home> {
   }
   Future<void> open(String file, String title) async {
     if (busy) return;
-    setState(() {path=file; name=title; pdf=null; uncertain=false; tab=0;});
+    setState(() {textMode=false; path=file; name=title; pdf=null; uncertain=false; tab=0;});
     await run(prepare);
   }
   Future<void> prepare() async {
+    if (textMode) {
+      if (!hasSource) return;
+      if (api == null) { setState(() => tab=2); return; }
+      if (quickText.text.length > 100000) throw const FormatException('文字不能超过 100000 个字符');
+      final paperChoice=settings.driver['pageSize'];
+      final paper=paperChoice is Map && paperChoice['widthMM']!=null && paperChoice['heightMM']!=null
+        ? 'custom:${paperChoice['widthMM']}x${paperChoice['heightMM']}' : settings.paper;
+      final bytes=await api!.convertText(quickText.text, {'paper_size':paper,'orientation':settings.orientation,'print_scaling':settings.scaling});
+      if(mounted) setState(()=>pdf=bytes);
+      return;
+    }
     if (path == null) return;
     final f = File(path!);
     if (await f.length() > 64*1024*1024) throw const FormatException('文件超过 64 MB');
@@ -289,6 +316,30 @@ class _HomeState extends State<Home> {
       TextFormField(key:ValueKey(selectedPreset),initialValue:settings.range,enabled:!busy,decoration:const InputDecoration(labelText:'页码范围（留空为全部）',hintText:'1-3,5'),onChanged:(v)=>settings.range=v.trim()),
     ]
   ],title:'打印设置');
+  Widget modeSelector() => Padding(padding:const EdgeInsets.only(bottom:12),child:SegmentedButton<bool>(
+    segments:const [
+      ButtonSegment(value:false,label:Text('文件打印'),icon:Icon(Icons.description_outlined)),
+      ButtonSegment(value:true,label:Text('文字速印'),icon:Icon(Icons.edit_note)),
+    ],selected:{textMode},onSelectionChanged:busy||uncertain?null:(v)=>switchMode(v.first)));
+  Widget textPanel(double height) => panel([
+    TextField(controller:quickText,enabled:!busy&&!uncertain,minLines:6,maxLines:12,maxLength:100000,
+      keyboardType:TextInputType.multiline,textInputAction:TextInputAction.newline,
+      decoration:const InputDecoration(hintText:'输入或粘贴需要打印的文字…',alignLabelWithHint:true),
+      onChanged:textChanged),
+    Row(children:[
+      TextButton.icon(onPressed:busy||uncertain?null:pasteText,icon:const Icon(Icons.content_paste),label:const Text('粘贴')),
+      TextButton(onPressed:busy||uncertain||quickText.text.isEmpty?null:(){quickText.clear();textChanged('');},child:const Text('清空')),
+      const Spacer(),
+      FilledButton(onPressed:busy||uncertain||!hasSource?null:()=>run(prepare),child:Text(api==null?'配置连接':'生成预览')),
+    ]),
+    if(pdf!=null) ...[
+      const SizedBox(height:12),
+      SizedBox(height:height,child:ClipRRect(borderRadius:BorderRadius.circular(12),child:PdfViewer.data(pdf!,sourceName:'quick-text-${identityHashCode(pdf)}',key:ValueKey(pdf)))),
+      const SizedBox(height:8),
+      const Text('文字由 CUPS Web 排版，打印使用当前预览 PDF。',style:TextStyle(fontSize:12,color:Color(0xff64736d))),
+    ]
+  ],title:'文字速印');
+  Widget sourcePanel(double height) => textMode?textPanel(height):previewPanel(height);
   Widget previewPanel(double height) => panel([
     if(name==null) ...[
       const SizedBox(height:24),const Icon(Icons.description_outlined,size:48,color:Color(0xff6f9184)),
@@ -310,15 +361,16 @@ class _HomeState extends State<Home> {
     if(uncertain) OutlinedButton(onPressed:busy?null:()=>setState(()=>uncertain=false),child:const Text('已核对，允许再次打印')),
   ]);
   Widget document() => LayoutBuilder(builder:(context, constraints){
-    if(constraints.maxWidth>=800 && name!=null) {
+    if(constraints.maxWidth>=800 && (name!=null || textMode)) {
       return Padding(padding:const EdgeInsets.all(20),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Expanded(flex:6,child:ListView(children:[previewPanel((constraints.maxHeight-140).clamp(260.0,720.0).toDouble())])),
+        Expanded(flex:6,child:ListView(children:[modeSelector(),sourcePanel((constraints.maxHeight-140).clamp(260.0,720.0).toDouble())])),
         const SizedBox(width:16),Expanded(flex:5,child:ListView(children:[controls()]))
       ]));
     }
     return ListView(padding:const EdgeInsets.fromLTRB(16,8,16,20),children:[
-      if(name==null) ...[devicePanel(),previewPanel(360),if(api!=null) presetPanel()]
-      else ...[previewPanel(360),controls()]
+      modeSelector(),
+      if(!textMode && name==null) ...[devicePanel(),previewPanel(360),if(api!=null) presetPanel()]
+      else ...[sourcePanel(360),controls()]
     ]);
   });
   Widget historyPage() => RefreshIndicator(onRefresh:history,child:ListView(
@@ -346,7 +398,7 @@ class _HomeState extends State<Home> {
       await store.deleteAll();if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;info={};capabilities={};settings.printer='';selectedPreset=null;});
     })],title:'安全'),
     panel([Row(children:[SvgPicture.asset('assets/logo.svg',width:48,height:48),const SizedBox(width:12),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.2.0 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
+      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.3.0 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
     ]))])],title:'关于')
   ]);
   @override
@@ -361,7 +413,7 @@ class _HomeState extends State<Home> {
       if(busy) const LinearProgressIndicator(minHeight:2),
       if(message.isNotEmpty) Padding(padding:const EdgeInsets.fromLTRB(16,8,16,0),child:Material(color:const Color(0xffe7efea),borderRadius:BorderRadius.circular(12),child:ListTile(dense:true,title:Text(message),trailing:IconButton(onPressed:()=>setState(()=>message=''),icon:const Icon(Icons.close,size:18))))),
       Expanded(child:Center(child:ConstrainedBox(constraints:BoxConstraints(maxWidth:tab==0?1280:760),child:tab==0?document():tab==1?historyPage():settingsPage()))),
-      if(tab==0 && path!=null) Container(color:Colors.white,padding:const EdgeInsets.fromLTRB(20,12,20,12),child:Row(children:[
+      if(tab==0 && hasSource) Container(color:Colors.white,padding:const EdgeInsets.fromLTRB(20,12,20,12),child:Row(children:[
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('打印参数',style:TextStyle(fontSize:12,color:Color(0xff64736d))),Text(summary,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w600,fontSize:13))])),
         const SizedBox(width:12),FilledButton.icon(onPressed:busy||uncertain||api==null||pdf==null||settings.printer.isEmpty?null:submit,icon:const Icon(Icons.print_outlined),label:const Text('确认打印'))
       ]))
@@ -377,5 +429,5 @@ class _HomeState extends State<Home> {
     );
   }
   @override
-  void dispose(){channel.setMethodCallHandler(null);address.dispose();token.dispose();super.dispose();}
+  void dispose(){channel.setMethodCallHandler(null);address.dispose();token.dispose();quickText.dispose();super.dispose();}
 }
