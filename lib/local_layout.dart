@@ -62,6 +62,12 @@ List<String> splitCjk(String word) {
   return out;
 }
 
+/// A true first-line indent, measured in points, not a printable glyph.
+List<pw.InlineSpan> paragraphSpans(String value,{required bool indent,required double fontSize})=>[
+  if(indent) pw.WidgetSpan(child:pw.SizedBox(width:fontSize*2,height:0)),
+  pw.TextSpan(text:value),
+];
+
 Future<Uint8List> buildLocalPdf(String source,LayoutOptions o,PdfPageFormat page,Map<String,Uint8List> images) async {
   final regular=pw.Font.ttf(await rootBundle.load('assets/fonts/${o.font}-regular.ttf'));
   final bold=pw.Font.ttf(await rootBundle.load('assets/fonts/${o.font}-bold.ttf'));
@@ -81,7 +87,7 @@ Future<Uint8List> buildLocalPdf(String source,LayoutOptions o,PdfPageFormat page
   void gap()=>blocks.add(pw.SizedBox(height:o.spacing));
   void paragraph(String value,{bool indent=false,double? size,bool strong=false,pw.TextAlign? alignment}){
     if(value.isEmpty){blocks.add(pw.SizedBox(height:o.size*o.line));return;}
-    blocks.add(rich([pw.TextSpan(text:(indent?'　　':'')+value)],size:size,strong:strong,alignment:alignment));gap();
+    blocks.add(rich(paragraphSpans(value, indent:indent, fontSize:size??o.size),size:size,strong:strong,alignment:alignment));gap();
   }
   List<pw.InlineSpan> inline(List<md.Node> nodes,{bool strong=false,bool italic=false}){
     final spans=<pw.InlineSpan>[];
@@ -111,11 +117,11 @@ Future<Uint8List> buildLocalPdf(String source,LayoutOptions o,PdfPageFormat page
     }else if(n.tag=='ul'||n.tag=='ol'){
       var i=int.tryParse(n.attributes['start']??'1')??1;
       for(final item in children.whereType<md.Element>()){
-        walk(item,prefix:'${List.filled(depth,'　').join()}${n.tag=='ol'?"${i++}. ":'• '}',depth:depth+1);
+        walk(item,prefix:n.tag=='ol'?'${i++}. ':'• ',depth:depth+1);
       }
     }else if(n.tag=='li'){
       final body=children.where((x)=>x is! md.Element || !['ul','ol'].contains(x.tag)).toList();
-      blocks.add(rich([pw.TextSpan(text:prefix),...inline(body)],alignment:pw.TextAlign.left));gap();
+      blocks.add(rich([if(depth>1)pw.WidgetSpan(child:pw.SizedBox(width:(depth-1)*o.size,height:0)),pw.TextSpan(text:prefix),...inline(body)],alignment:pw.TextAlign.left));gap();
       for(final c in children.whereType<md.Element>().where((x)=>['ul','ol'].contains(x.tag))){walk(c,depth:depth);}
     }else if(n.tag=='blockquote'){
       for(final c in children){paragraph('│ ${c.textContent}',alignment:pw.TextAlign.left);}
