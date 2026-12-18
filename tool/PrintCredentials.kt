@@ -27,7 +27,7 @@ internal object PrintCredentials {
     @Synchronized fun save(c:Context,url:String,token:String){
         val base=url.trim().trimEnd('/')
         val uri=URI(base)
-        require(uri.scheme=="https" && uri.host!=null && uri.userInfo==null && uri.query==null && uri.fragment==null && token.isNotBlank())
+        require((uri.scheme.equals("https",ignoreCase=true) || uri.scheme.equals("http",ignoreCase=true)) && uri.host!=null && uri.userInfo==null && uri.query==null && uri.fragment==null && token.isNotBlank())
         require(!token.contains('\r')&&!token.contains('\n'))
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
