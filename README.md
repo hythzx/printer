@@ -7,7 +7,9 @@
 
 ## 安装与连接
 
-在 Actions 下载 APK。首次启动填写 HTTPS 地址和个人 API Key；凭据仅保存于设备安全存储。
+在 Actions 下载 APK。首次启动填写 CUPS Web 服务地址（HTTP 或 HTTPS）和个人 API Key；凭据仅保存于设备安全存储。应用内打印和 Android 系统打印均支持两种协议。
+
+局域网可直接填写 `http://192.168.1.100:8080`（替换为实际地址和端口），无需部署 TLS 证书。HTTP 传输不加密 API Key 和文档，仅建议在可信局域网使用；公网连接应使用 HTTPS。HTTPS 保留系统证书校验，不会自动降级到 HTTP。
 
 ## 开发
 

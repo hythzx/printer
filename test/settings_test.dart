@@ -2,9 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:printer/api.dart';
 import 'package:printer/settings.dart';
 void main(){
-  test('HTTPS only',(){
+  test('HTTP and HTTPS service addresses preserve explicit ports',(){
     expect(CupsApi.normalizeUrl('https://example.com:8443/'),'https://example.com:8443');
-    expect(()=>CupsApi.normalizeUrl('http://example.com'),throwsFormatException);
+    expect(CupsApi.normalizeUrl('http://example.com:8080/'),'http://example.com:8080');
+    expect(()=>CupsApi.normalizeUrl('example.com:8080'),throwsFormatException);
   });
   test('preset override preserves explicit false and short edge',(){
     final s=PrintSettings();

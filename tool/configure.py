@@ -13,7 +13,8 @@ if not any(x.get(a('name'))=='android.permission.INTERNET' for x in m.findall('u
 app=m.find('application')
 app.set(a('label'),'轻印')
 app.set(a('allowBackup'),'false')
-app.set(a('usesCleartextTraffic'),'false')
+app.set(a('usesCleartextTraffic'),'true')
+app.set(a('networkSecurityConfig'),'@xml/network_security_config')
 activity=app.find('activity')
 activity.set(a('launchMode'),'singleTask')
 for f in list(activity.findall('intent-filter')):
@@ -35,6 +36,10 @@ ET.SubElement(f,'action',{a('name'):'android.printservice.PrintService'})
 ET.SubElement(service,'meta-data',{a('name'):'android.printservice',a('resource'):'@xml/print_service'})
 xml_dir=Path('android/app/src/main/res/xml')
 xml_dir.mkdir(parents=True,exist_ok=True)
+# User-configured CUPS Web hosts are not known at build time. Keep platform TLS trust defaults.
+network_config=ET.Element('network-security-config')
+ET.SubElement(network_config,'base-config',{'cleartextTrafficPermitted':'true'})
+ET.ElementTree(network_config).write(xml_dir/'network_security_config.xml',encoding='utf-8',xml_declaration=True)
 ET.ElementTree(ET.Element('print-service',{a('settingsActivity'):'net.hythzx.printer.MainActivity'})).write(xml_dir/'print_service.xml',encoding='utf-8',xml_declaration=True)
 root.write(p,encoding='utf-8',xml_declaration=True)
 for source in Path('tool').glob('*.kt'):

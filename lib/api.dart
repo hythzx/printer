@@ -15,9 +15,10 @@ class CupsApi {
   ));
   static String normalizeUrl(String raw) {
     final uri = Uri.parse(raw.trim());
-    if (uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty ||
+    if ((uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty || uri.userInfo.isNotEmpty ||
         uri.hasQuery || uri.hasFragment) {
-      throw const FormatException('请输入有效的 HTTPS 服务地址');
+      throw const FormatException('请输入有效的 HTTP 或 HTTPS 服务地址');
     }
     return raw.trim().replaceFirst(RegExp(r'/+$'), '');
   }
