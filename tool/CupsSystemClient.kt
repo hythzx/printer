@@ -4,11 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.UUID
-import javax.net.ssl.HttpsURLConnection
 
 internal fun digest(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
 internal fun printerKey(c:PrintConnection,uri:String)=digest(c.url+"\n"+uri)
@@ -19,13 +19,13 @@ internal fun jobNumber(value:String):Int? {
     return n?.takeIf{it>0}
 }
 internal class CupsSystemClient(private val config:PrintConnection) {
-    private fun connection(path:String,method:String):HttpsURLConnection {
-        val c=URL(config.url+path).openConnection() as HttpsURLConnection
+    private fun connection(path:String,method:String):HttpURLConnection {
+        val c=URL(config.url+path).openConnection() as HttpURLConnection
         c.requestMethod=method;c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=30000
         c.setRequestProperty("Authorization","Bearer "+config.token)
         return c
     }
-    private fun response(c:HttpsURLConnection):Any {
+    private fun response(c:HttpURLConnection):Any {
         val code=c.responseCode
         check(code in 200..299){"CUPS HTTP "+code}
         val bytes=c.inputStream.use{input->
