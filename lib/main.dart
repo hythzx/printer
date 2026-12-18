@@ -485,7 +485,8 @@ class _HomeState extends State<Home> {
     ]));
   Widget settingsPage() => ListView(padding:const EdgeInsets.all(16),children:[
     panel([
-      TextField(controller:address,enabled:!busy,decoration:const InputDecoration(labelText:'HTTPS 服务地址',hintText:'https://printer.example.com')),
+      TextField(controller:address,enabled:!busy,decoration:const InputDecoration(labelText:'服务地址（HTTP / HTTPS）',hintText:'http://192.168.1.100:8080')),
+      const Padding(padding:EdgeInsets.only(top:8),child:Text('HTTP 不加密 API Key 和打印文档，仅建议在可信局域网使用；公网请使用 HTTPS。',style:TextStyle(fontSize:12,color:Color(0xff64736d)))),
       const SizedBox(height:12),
       TextField(controller:token,enabled:!busy,obscureText:true,decoration:const InputDecoration(labelText:'API Key')),
       const SizedBox(height:16),FilledButton(onPressed:busy?null:connect,child:const Text('验证并保存连接'))
@@ -495,7 +496,7 @@ class _HomeState extends State<Home> {
       await systemPrint.invokeMethod('clearConnection');await store.delete(key:'url');await store.delete(key:'key');if(mounted)setState((){api=null;token.clear();printers=[];presets=[];records=[];pdf=null;info={};capabilities={};settings.printer='';selectedPreset=null;});
     })],title:'安全'),
     panel([Row(children:[SvgPicture.asset('assets/logo.svg',width:48,height:48),const SizedBox(width:12),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.5.1 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
+      Text('轻印 · Printer',style:TextStyle(fontWeight:FontWeight.w600)),Text('V0.5.2 · 自托管打印客户端',style:TextStyle(fontSize:12,color:Color(0xff64736d)))
     ]))])],title:'关于')
   ]);
   @override
